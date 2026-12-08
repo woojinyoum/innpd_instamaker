@@ -258,8 +258,8 @@ body.mode-shop .shopItem .hk{font-size:14px}
       <div class="field" style="margin:0"><label>영상 길이</label><select id="hotSecs"><option value="5">5초</option><option value="7" selected>7초</option><option value="10">10초</option><option value="15">15초</option></select></div>
       <label class="hchk" style="flex:1;margin-bottom:0;padding:8px"><input type="checkbox" id="hotKb" checked/>천천히 확대 효과</label>
     </div>
+    <div class="field" style="margin-bottom:8px"><label>📐 사진 채우기 (가로 사진도 카드에 꽉 차게 · 게시물·릴스 공통)</label><select id="hotReelFill"><option value="cover">꽉 채우기 (릴스는 천천히 옆으로 이동 · 추천)</option><option value="still">꽉 채우기 (가운데 고정)</option><option value="blur">사진 전체 보이기 + 흐린 배경</option></select></div>
     <div id="hotReelTrOpts" style="margin-bottom:8px;padding:8px;border:1px dashed var(--brd);border-radius:8px">
-      <div class="field" style="margin-bottom:8px"><label>📐 사진 채우기 (가로 사진도 세로 화면에 꽉 차게)</label><select id="hotReelFill"><option value="cover">꽉 채우기 + 천천히 옆으로 이동 (추천)</option><option value="still">꽉 채우기 (가운데 고정)</option><option value="blur">사진 전체 보이기 + 흐린 배경</option></select></div>
       <label class="hchk" style="margin-bottom:6px"><input type="checkbox" id="hotReelMulti" checked/>🎬 기사 사진이 여러 장이면 한 영상에서 사진이 넘어가게 (2장 9초 · 3장 12초 · 4장 14초, 1장은 위 길이)</label>
       <div class="row" style="align-items:flex-end">
         <div class="field" style="margin:0"><label>전환 효과</label><select id="hotReelTr"><option value="fade">크로스페이드 (부드럽게)</option><option value="slide">슬라이드 (옆으로)</option><option value="zoom">줌 (확대되며)</option><option value="mix">섞어서 (랜덤)</option></select></div>
@@ -1556,9 +1556,9 @@ ${JSON.stringify(pl,null,2)}${userGuide?'\n\nREMEMBER: USER INSTRUCTIONS = "'+us
 
 /* Crop is SOURCE-based: mct/mcb/mcl/mcr = % cropped off each side of the source image.
    The cropped sub-image is contain-fit into the card, then × zoom, then panned by mox/moy. */
-// 핫뉴스 릴스 사진 채우기: cover(꽉 채우기+이동) / still(꽉 채우기 고정) / blur(전체 보이기+흐린 배경)
+// 핫뉴스 사진 채우기(게시물·릴스): cover(꽉 채우기, 릴스는 천천히 이동) / still(꽉 채우기 고정) / blur(전체 보이기+흐린 배경)
 const reelFillMode=()=>localStorage.getItem('hot_reel_fill')||'cover';
-const reelFillOn=c=>S.mode==='hot'&&S.hotFmt==='reels'&&!!c&&c.mediaType!=='video';
+const reelFillOn=c=>S.mode==='hot'&&!!c&&c.mediaType!=='video'; // 핫뉴스 게시물·릴스 공통
 const reelCover=c=>reelFillOn(c)&&reelFillMode()!=='blur';
 const reelBlur=c=>reelFillOn(c)&&reelFillMode()==='blur';
 function mediaDisplayRect(c,nw,nh){
@@ -2502,6 +2502,11 @@ async function renderImageCard(c){
     const img=new Image();img.crossOrigin='anonymous';img.src=src;
     await new Promise((res,rej)=>{img.onload=res;img.onerror=rej});
     const r=mediaDisplayRect(c,img.naturalWidth,img.naturalHeight);
+    if(reelBlur(c)){ // 흐린 배경: 같은 사진을 크게 흐리게 깔기
+      const s=Math.max(1080/img.naturalWidth,HH/img.naturalHeight)*1.15,bw=img.naturalWidth*s,bh=img.naturalHeight*s;
+      ctx.save();ctx.filter='blur(38px) brightness(0.72)';ctx.drawImage(img,(1080-bw)/2,(HH-bh)/2,bw,bh);ctx.restore();
+      if(!('filter' in ctx)){ctx.fillStyle='rgba(0,0,0,.35)';ctx.fillRect(0,0,1080,HH)}
+    }
     ctx.save();ctx.beginPath();ctx.rect(0,0,1080,HH);ctx.clip();
     ctx.drawImage(img,r.cropX,r.cropY,r.sw,r.sh,r.left,r.top,r.dispW,r.dispH);
     ctx.restore();
@@ -3614,7 +3619,7 @@ async function makePhotoCards(art,cover,style,opts){
     try{
       let fitted=null;
       if(opts.fill){try{const inp=await buildOutpaintInputs(data);if(inp.coverage<0.97){const raw=await outpaintOpenAI(inp.imageBlob,inp.maskBlob,OUTPAINT_PROMPT);fitted=await resizeToCard(raw)}}catch(e){console.warn('AI 채우기 실패 → 블러 채움',e)}}
-      s.media=fitted||await fitPhotoToCard(data);
+      s.media=fitted||data; // 꽉 채우기/흐린 배경은 표시·내보내기 때 처리
     }catch(e){s.media=data}
     s.mediaType='image';s.img=null;resetFraming(s);
     done++;if(opts.progress)opts.progress(`기사 사진 ${done}/${total}장 준비${opts.fill?' (AI 채우기 포함)':''}...`);
