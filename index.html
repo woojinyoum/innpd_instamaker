@@ -259,6 +259,7 @@ body.mode-shop .shopItem .hk{font-size:14px}
       <label class="hchk" style="flex:1;margin-bottom:0;padding:8px"><input type="checkbox" id="hotKb" checked/>천천히 확대 효과</label>
     </div>
     <div id="hotReelTrOpts" style="margin-bottom:8px;padding:8px;border:1px dashed var(--brd);border-radius:8px">
+      <div class="field" style="margin-bottom:8px"><label>📐 사진 채우기 (가로 사진도 세로 화면에 꽉 차게)</label><select id="hotReelFill"><option value="cover">꽉 채우기 + 천천히 옆으로 이동 (추천)</option><option value="still">꽉 채우기 (가운데 고정)</option><option value="blur">사진 전체 보이기 + 흐린 배경</option></select></div>
       <label class="hchk" style="margin-bottom:6px"><input type="checkbox" id="hotReelMulti" checked/>🎬 기사 사진이 여러 장이면 한 영상에서 사진이 넘어가게 (2장 9초 · 3장 12초 · 4장 14초, 1장은 위 길이)</label>
       <div class="row" style="align-items:flex-end">
         <div class="field" style="margin:0"><label>전환 효과</label><select id="hotReelTr"><option value="fade">크로스페이드 (부드럽게)</option><option value="slide">슬라이드 (옆으로)</option><option value="zoom">줌 (확대되며)</option><option value="mix">섞어서 (랜덤)</option></select></div>
@@ -796,6 +797,7 @@ function applyMode(){
   if(S.mode==='shop'&&typeof renderShopArtList==='function')renderShopArtList();
   document.querySelectorAll('#hotFmtSeg button').forEach(b=>b.classList.toggle('on',b.dataset.fmt===S.hotFmt));
   const ro=document.getElementById('hotReelsOpts');if(ro)ro.style.display=S.hotFmt==='reels'?'':'none';
+  const rto=document.getElementById('hotReelTrOpts');if(rto)rto.style.display=S.hotFmt==='reels'?'':'none';
   const fh=document.getElementById('aiFillH');if(fh)fh.textContent=H();
 }
 
@@ -1441,6 +1443,7 @@ async function runOutpaint(){
 document.getElementById('aiFillBtn').onclick=runOutpaint;
 // 현재 카드 배경이 카드 비율과 많이 다르면(여백 발생) 안내 문구/표시
 function fillHintFor(c){
+  if(c&&reelFillOn(c))return Promise.resolve(false); // 릴스는 꽉 채우기/흐린 배경으로 여백 없음
   const src=c&&(c.media&&c.mediaType!=='video'?c.media:c.img);if(!src)return Promise.resolve(false);
   return loadImgEl(src).then(im=>fillCoverage(im.naturalWidth,im.naturalHeight)<0.85).catch(()=>false);
 }
@@ -1553,13 +1556,18 @@ ${JSON.stringify(pl,null,2)}${userGuide?'\n\nREMEMBER: USER INSTRUCTIONS = "'+us
 
 /* Crop is SOURCE-based: mct/mcb/mcl/mcr = % cropped off each side of the source image.
    The cropped sub-image is contain-fit into the card, then × zoom, then panned by mox/moy. */
+// 핫뉴스 릴스 사진 채우기: cover(꽉 채우기+이동) / still(꽉 채우기 고정) / blur(전체 보이기+흐린 배경)
+const reelFillMode=()=>localStorage.getItem('hot_reel_fill')||'cover';
+const reelFillOn=c=>S.mode==='hot'&&S.hotFmt==='reels'&&!!c&&c.mediaType!=='video';
+const reelCover=c=>reelFillOn(c)&&reelFillMode()!=='blur';
+const reelBlur=c=>reelFillOn(c)&&reelFillMode()==='blur';
 function mediaDisplayRect(c,nw,nh){
   const HH=H();
   const mct=c.mct||0,mcb=c.mcb||0,mcl=c.mcl||0,mcr=c.mcr||0;
   const mzoom=(c.mzoom||100)/100, mox=c.mox||0, moy=c.moy||0;
   const cropX=nw*mcl/100, cropY=nh*mct/100;
   const sw=Math.max(1,nw*(100-mcl-mcr)/100), sh=Math.max(1,nh*(100-mct-mcb)/100);
-  const base=Math.min(1080/sw,HH/sh);
+  const base=reelCover(c)?Math.max(1080/sw,HH/sh):Math.min(1080/sw,HH/sh); // 릴스 꽉 채우기: 100% = 화면 가득
   const scale=base*mzoom;
   const dispW=sw*scale, dispH=sh*scale;
   const left=1080/2+mox-dispW/2, top=HH/2+moy-dispH/2;
@@ -1766,6 +1774,7 @@ function bCard(c){
     };
     if(isVideo){mediaEl.onloadedmetadata=apply;if(mediaEl.videoWidth)apply()}
     else{mediaEl.onload=apply;if(mediaEl.complete&&mediaEl.naturalWidth)apply()}
+    if(!isVideo&&reelBlur(c)){const bg=document.createElement('img');bg.src=mediaSrc;bg.draggable=false;bg.style.cssText='position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:blur(38px) brightness(.72);transform:scale(1.15);pointer-events:none';wrap.appendChild(bg)}
     wrap.appendChild(mediaEl);el.appendChild(wrap);
   }
   else el.style.background='linear-gradient(135deg,#2a2a4a,#1a1a2a)'
@@ -2167,7 +2176,7 @@ async function mAdjust(action){
     case 'up':go(x=>x.moy=(x.moy||0)-STEP);break;
     case 'down':go(x=>x.moy=(x.moy||0)+STEP);break;
     case 'center':go(x=>{x.mox=0;x.moy=0});toast('가운데 정렬');break;
-    case 'fit':go(x=>{x.mzoom=100;x.mox=0;x.moy=0});toast('사진 전체가 보이게 맞춤');break;
+    case 'fit':{let z=100;if(reelCover(c)){const d=await mediaDims(c);if(d){const sw=d.w*(100-(c.mcl||0)-(c.mcr||0))/100,sh=d.h*(100-(c.mct||0)-(c.mcb||0))/100;z=Math.round(Math.min(1080/sw,H()/sh)/Math.max(1080/sw,H()/sh)*100)}}go(x=>{x.mzoom=z;x.mox=0;x.moy=0});toast('사진 전체가 보이게 맞춤');break}
     case 'reset':go(x=>{x.mzoom=100;x.mox=0;x.moy=0;x.mct=0;x.mcb=0;x.mcl=0;x.mcr=0});toast('원본 크기·위치·크롭 초기화');break;
     case 'cover':{const d=await mediaDims(c);if(!d){toast('크기를 읽지 못했습니다');return}
       const r=mediaDisplayRect(Object.assign({},c,{mzoom:100,mox:0,moy:0}),d.w,d.h);
@@ -2553,13 +2562,31 @@ async function renderStillVideoCard(c,secs,kenBurns,opts){
   const photos=[img,...extra];const n=Math.max(1,photos.length);
   const total=reelTotalSecs(n,secs);const segMs=total*1000/n,T=Math.min(700,segMs*0.4),dur=segMs*n;
   const pick=k=>{const s=opts.transition||'fade';if(s!=='mix')return s;return ['fade','slide','zoom'][k%3]};
+  const fillMode=reelFillOn(c)?reelFillMode():'cover';
+  // 사진별 그리기 영역: 0번은 카드 설정(위치·크기) 반영, 나머지는 모드에 맞춰 cover/contain
+  const rectOf=i=>{const im=photos[i];if(!im)return null;
+    if(i===0&&r)return {sx:r.cropX,sy:r.cropY,sw:r.sw,sh:r.sh,x:r.left,y:r.top,w:r.dispW,h:r.dispH};
+    const s=fillMode==='blur'?Math.min(1080/im.naturalWidth,HH/im.naturalHeight):Math.max(1080/im.naturalWidth,HH/im.naturalHeight);
+    const w=im.naturalWidth*s,h=im.naturalHeight*s;return {sx:0,sy:0,sw:im.naturalWidth,sh:im.naturalHeight,x:(1080-w)/2,y:(HH-h)/2,w,h}};
+  // 천천히 이동: 화면을 벗어나는 쪽(가로 사진이면 좌우)으로, 가장자리가 보이지 않는 범위 안에서
+  const panOf=(i,p,R)=>{if(fillMode!=='cover'||!R)return {dx:0,dy:0};
+    const dxMin=1080-(R.x+R.w),dxMax=-R.x,dyMin=HH-(R.y+R.h),dyMax=-R.y;
+    const ox=dxMax-dxMin,oy=dyMax-dyMin;if(ox<=8&&oy<=8)return {dx:0,dy:0};
+    const q=Math.max(0,Math.min(1,p)),k=i%2?1-q:q,amp=0.3; // 가운데(인물)가 처음부터 끝까지 화면 안에 있도록 작게 이동
+    if(ox>=oy){const a=Math.max(dxMin,Math.min(dxMax,0+ox/2*amp)),b=Math.max(dxMin,Math.min(dxMax,0-ox/2*amp));return {dx:a+(b-a)*k,dy:0}}
+    const a=Math.max(dyMin,Math.min(dyMax,0+oy/2*amp)),b=Math.max(dyMin,Math.min(dyMax,0-oy/2*amp));return {dx:0,dy:a+(b-a)*k}};
   const drawPhoto=(i,kbP,alpha,fx)=>{
-    const im=photos[i];if(!im)return;
+    const im=photos[i];if(!im)return;const R=rectOf(i);
     ctx.save();ctx.globalAlpha=alpha==null?1:alpha;ctx.beginPath();ctx.rect(0,0,1080,HH);ctx.clip();
+    if(fillMode==='blur'){ // 흐린 배경
+      const s=Math.max(1080/im.naturalWidth,HH/im.naturalHeight)*1.15,bw=im.naturalWidth*s,bh=im.naturalHeight*s;
+      ctx.save();ctx.filter='blur(38px) brightness(0.72)';ctx.drawImage(im,(1080-bw)/2+(fx&&fx.dx||0),(HH-bh)/2,bw,bh);ctx.restore();
+      if(!('filter' in ctx)||ctx.filter==='none'){ctx.fillStyle='rgba(0,0,0,.35)';ctx.fillRect(0,0,1080,HH)}
+    }
     const z=(kenBurns?1+0.08*Math.max(0,Math.min(1,kbP)):1)*(fx&&fx.scale||1);
-    ctx.translate(540+(fx&&fx.dx||0),HH/2);ctx.scale(z,z);ctx.translate(-540,-HH/2);
-    if(i===0&&r)ctx.drawImage(im,r.cropX,r.cropY,r.sw,r.sh,r.left,r.top,r.dispW,r.dispH);
-    else{const s=Math.max(1080/im.naturalWidth,HH/im.naturalHeight);const w=im.naturalWidth*s,h=im.naturalHeight*s;ctx.drawImage(im,(1080-w)/2,(HH-h)/2,w,h)}
+    const pan=panOf(i,kbP,R);
+    ctx.translate(540+(fx&&fx.dx||0)+pan.dx,HH/2+pan.dy);ctx.scale(z,z);ctx.translate(-540,-HH/2);
+    ctx.drawImage(im,R.sx,R.sy,R.sw,R.sh,R.x,R.y,R.w,R.h);
     ctx.restore();
   };
   const drawFrame=t=>{
@@ -3609,7 +3636,7 @@ async function prepReelFrames(art,opts){
   const results=new Array(urls.length).fill(null);let next=0,done=0;
   const one=async k=>{let data=null;try{data=await imgToDataURL(urls[k])}catch(e){return null}
     try{let fitted=null;if(opts.fill){try{const inp=await buildOutpaintInputs(data);if(inp.coverage<0.97){const raw=await outpaintOpenAI(inp.imageBlob,inp.maskBlob,OUTPAINT_PROMPT);fitted=await resizeToCard(raw)}}catch(e){console.warn('AI 채우기 실패 → 블러 채움',e)}}
-      return fitted||await fitPhotoToCard(data)}catch(e){return data}
+      return fitted||data}catch(e){return data} // 꽉 채우기/흐린 배경은 영상 만들 때 처리
     finally{done++;if(opts.progress)opts.progress(`릴스 전환 사진 ${done}/${urls.length}장 준비...`)}};
   const worker=async()=>{while(next<urls.length){const k=next++;results[k]=await one(k)}};
   if(opts.progress)opts.progress(`릴스 전환 사진 ${urls.length}장 내려받는 중...`);
@@ -4180,6 +4207,7 @@ function hotInit(){
   const rm=$('hotReelMulti');rm.checked=localStorage.getItem('hot_reel_multi')!=='0';rm.onchange=()=>{localStorage.setItem('hot_reel_multi',rm.checked?'1':'0');updateUI()};
   const rt=$('hotReelTr');rt.value=localStorage.getItem('hot_reel_tr')||'fade';rt.onchange=()=>localStorage.setItem('hot_reel_tr',rt.value);
   const rs=$('hotReelSfx');rs.checked=localStorage.getItem('hot_reel_sfx')!=='0';rs.onchange=()=>localStorage.setItem('hot_reel_sfx',rs.checked?'1':'0');
+  const rf=$('hotReelFill');rf.value=reelFillMode();rf.onchange=()=>{localStorage.setItem('hot_reel_fill',rf.value);render();toast(rf.value==='blur'?'사진 전체 + 흐린 배경으로 채웁니다':'사진을 화면에 꽉 채웁니다'+(rf.value==='cover'?' (영상에서 천천히 이동)':''))};
   // 관심 분야는 저장하지 않음 — 새로 접속하면 항상 비어 있음(placeholder 표시). 예전 저장값도 제거
   const tp=$('hotTopic');tp.value='';localStorage.removeItem('hot_topic');
   ['hotSrcView','hotSrcCmt'].forEach(id=>{const el=$(id);const v=localStorage.getItem(id);if(v!==null)el.checked=v==='1';el.onchange=()=>localStorage.setItem(id,el.checked?'1':'0')});
