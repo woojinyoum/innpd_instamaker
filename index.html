@@ -258,7 +258,8 @@ body.mode-shop .shopItem .hk{font-size:14px}
       <div class="field" style="margin:0"><label>영상 길이</label><select id="hotSecs"><option value="5">5초</option><option value="7" selected>7초</option><option value="10">10초</option><option value="15">15초</option></select></div>
       <label class="hchk" style="flex:1;margin-bottom:0;padding:8px"><input type="checkbox" id="hotKb" checked/>천천히 확대 효과</label>
     </div>
-    <div class="field" style="margin-bottom:8px"><label>📐 사진 채우기 (가로 사진도 카드에 꽉 차게 · 게시물·릴스 공통)</label><select id="hotReelFill"><option value="cover">꽉 채우기 (릴스는 천천히 옆으로 이동 · 추천)</option><option value="still">꽉 채우기 (가운데 고정)</option><option value="blur">사진 전체 보이기 + 흐린 배경</option></select></div>
+    <div class="field" style="margin-bottom:8px"><label>📐 사진 채우기 (가로 사진도 카드에 꽉 차게 · 게시물·릴스 공통)</label><select id="hotReelFill"><option value="ai">🪄 AI로 확장해 딱 맞추기 (추천 · OpenAI 비용)</option><option value="cover">꽉 채우기 (무료 · 양옆 잘림)</option><option value="still">꽉 채우기 고정 (무료)</option><option value="blur">전체 보이기 + 흐린 배경 (무료)</option></select>
+      <div id="hotAiFillRow" style="margin-top:6px"><div id="hotAiFillNote" class="tip" style="font-size:10px"></div><button class="gh w100" id="hotAiFillAll" style="margin-top:6px;font-size:11px">🪄 지금 카드들 사진을 AI로 사이즈에 맞추기</button></div></div>
     <div id="hotReelTrOpts" style="margin-bottom:8px;padding:8px;border:1px dashed var(--brd);border-radius:8px">
       <label class="hchk" style="margin-bottom:6px"><input type="checkbox" id="hotReelMulti" checked/>🎬 기사 사진이 여러 장이면 한 영상에서 사진이 넘어가게 (2장 9초 · 3장 12초 · 4장 14초, 1장은 위 길이)</label>
       <div class="row" style="align-items:flex-end">
@@ -322,7 +323,7 @@ body.mode-shop .shopItem .hk{font-size:14px}
         <div class="row" style="margin-top:4px"><button id="mkSave">💾 프리셋 저장 + 지금 카드에 적용</button><button class="gh" id="mkCancel" style="flex:0 0 auto">닫기</button></div>
       </div>
       <label class="hchk" style="margin-top:8px"><input type="checkbox" id="hotAutoShop"/>🛍 쇼핑 제안도 같이 만들기 (원할 때만 · 기사마다 쿠팡 상품 링크 + 링크트리 제목, Claude 웹 검색 비용 추가 · 나중에 쇼핑 탭에서 따로 해도 됨)</label>
-      <label class="hchk" style="margin-top:8px"><input type="checkbox" id="hotAutoFill"/>📐 사진 여백을 AI로 꽉 채우기 (OpenAI 비용 · 장당 1회, 끄면 블러 배경으로 채움)</label>
+      
       <button class="w100" id="hotAutoBtn" style="margin-top:8px">⚡ 핫뉴스 <span id="hotAutoNLbl">6</span>개 자동 생성</button>
       <div id="hotAutoStatus" style="display:none;margin-top:8px;font-size:10px;line-height:1.6;color:var(--dim);max-height:150px;overflow:auto;padding:6px 8px;background:var(--panel2);border-radius:6px;white-space:pre-wrap"></div>
       <button class="w100 gh" id="hotMemoBtn" style="display:none;margin-top:6px">📝 본문 메모장(.txt)만 받기</button>
@@ -1557,7 +1558,19 @@ ${JSON.stringify(pl,null,2)}${userGuide?'\n\nREMEMBER: USER INSTRUCTIONS = "'+us
 /* Crop is SOURCE-based: mct/mcb/mcl/mcr = % cropped off each side of the source image.
    The cropped sub-image is contain-fit into the card, then × zoom, then panned by mox/moy. */
 // 핫뉴스 사진 채우기(게시물·릴스): cover(꽉 채우기, 릴스는 천천히 이동) / still(꽉 채우기 고정) / blur(전체 보이기+흐린 배경)
-const reelFillMode=()=>localStorage.getItem('hot_reel_fill')||'cover';
+if(!localStorage.getItem('hot_fill_v2')){localStorage.setItem('hot_reel_fill','ai');localStorage.setItem('hot_fill_v2','1')} // 기본: AI 확장
+const reelFillMode=()=>localStorage.getItem('hot_reel_fill')||'ai';
+const aiFillOn=()=>reelFillMode()==='ai'&&!!(typeof $oai!=='undefined'&&$oai.value.trim());
+// 사진 1장을 지금 형식(릴스 9:16 / 게시물 4:5)에 맞게 GPT로 바깥을 이어 그림. 이미 맞으면 그대로
+async function aiFitImage(data,prog){
+  try{
+    const inp=await buildOutpaintInputs(data);
+    if(inp.coverage>=0.97)return {img:data,filled:false,skipped:true};
+    if(prog)prog('🪄 AI로 사진 바깥 이어 그리는 중...');
+    const raw=await outpaintOpenAI(inp.imageBlob,inp.maskBlob,OUTPAINT_PROMPT);
+    return {img:await resizeToCard(raw),filled:true};
+  }catch(e){console.warn('AI 확장 실패',e);return {img:data,filled:false,error:e.message}}
+}
 const reelFillOn=c=>S.mode==='hot'&&!!c&&c.mediaType!=='video'; // 핫뉴스 게시물·릴스 공통
 const reelCover=c=>reelFillOn(c)&&reelFillMode()!=='blur';
 const reelBlur=c=>reelFillOn(c)&&reelFillMode()==='blur';
@@ -2574,7 +2587,7 @@ async function renderStillVideoCard(c,secs,kenBurns,opts){
     const s=fillMode==='blur'?Math.min(1080/im.naturalWidth,HH/im.naturalHeight):Math.max(1080/im.naturalWidth,HH/im.naturalHeight);
     const w=im.naturalWidth*s,h=im.naturalHeight*s;return {sx:0,sy:0,sw:im.naturalWidth,sh:im.naturalHeight,x:(1080-w)/2,y:(HH-h)/2,w,h}};
   // 천천히 이동: 화면을 벗어나는 쪽(가로 사진이면 좌우)으로, 가장자리가 보이지 않는 범위 안에서
-  const panOf=(i,p,R)=>{if(fillMode!=='cover'||!R)return {dx:0,dy:0};
+  const panOf=(i,p,R)=>{if(fillMode==='still'||fillMode==='blur'||!R)return {dx:0,dy:0}; // ai·cover: 넘치는 부분이 있으면 천천히 이동
     const dxMin=1080-(R.x+R.w),dxMax=-R.x,dyMin=HH-(R.y+R.h),dyMax=-R.y;
     const ox=dxMax-dxMin,oy=dyMax-dyMin;if(ox<=8&&oy<=8)return {dx:0,dy:0};
     const q=Math.max(0,Math.min(1,p)),k=i%2?1-q:q,amp=0.3; // 가운데(인물)가 처음부터 끝까지 화면 안에 있도록 작게 이동
@@ -3339,17 +3352,16 @@ async function loadArticle(it){
     if(art.imgs.length){
       try{c.media=await imgToDataURL(art.imgs[0]);c.mediaType='image';c.img=null;art.bgIdx=0}
       catch(e){console.warn('대표 이미지 로드 실패',e);toast('대표 사진을 불러오지 못했습니다 — 다른 사진을 선택하세요')}
+      if(c.media&&aiFillOn()){const f=await aiFitImage(c.media,s=>{document.getElementById('lsu').textContent=s});if(f.filled){c.media=f.img;resetFraming(c);c.aiFilled=true}else if(f.error)toast('AI 확장 실패 → 꽉 채우기로 대신: '+f.error)}
     }
     c.reelFrames=[];
     if(S.hotFmt==='reels'&&art.imgs.length>1){
-      const wantFill=!!(document.getElementById('hotAutoFill')||{}).checked&&!!$oai.value.trim();
-      c.reelFrames=await prepReelFrames(art,{fill:wantFill,progress:s=>{document.getElementById('lsu').textContent=s}});
+      c.reelFrames=await prepReelFrames(art,{fill:aiFillOn(),progress:s=>{document.getElementById('lsu').textContent=s}});
       if(c.reelFrames.length)toast(`🎬 기사 사진 ${c.reelFrames.length+1}장 → 릴스에서 전환 효과로 이어집니다`);
     }
     // 기사 사진이 2장 이상이면 나머지 사진을 사진 카드로 뒤에 추가 (게시물 형식)
     if(hotMultiOK()&&art.imgs.length>1){
-      const wantFill=!!(document.getElementById('hotAutoFill')||{}).checked&&!!$oai.value.trim();
-      const extra=await makePhotoCards(art,c,extractStyle(c),{fill:wantFill,progress:s=>{document.getElementById('lsu').textContent=s}});
+      const extra=await makePhotoCards(art,c,extractStyle(c),{fill:aiFillOn(),progress:s=>{document.getElementById('lsu').textContent=s}});
       if(extra.length){S.cards.splice(S.idx+1,0,...extra);toast(`기사 사진 ${extra.length+1}장 → 제목 카드 1장 + 사진 카드 ${extra.length}장`)}
     }
     S.ko={title:c.title,body:c.body};
@@ -3610,7 +3622,7 @@ async function fitPhotoToCard(dataUrl){
 }
 // 표지 뒤에 붙는 사진 카드들: 기사 사진 2번째부터, 제목·그라데이션 없이 사진만(로고는 프리셋대로 유지)
 async function makePhotoCards(art,cover,style,opts){
-  opts=opts||{};const urls=(art.imgs||[]).slice(1,1+HOT_MAX_PHOTOS);
+  opts=opts||{};const urls=(art.imgs||[]).slice(1,opts.fill?3:1+HOT_MAX_PHOTOS); // AI 확장이면 기사당 최대 3장(비용)
   let done=0;const total=urls.length;
   const one=async(u,k)=>{
     let data=null;try{data=await imgToDataURL(u)}catch(e){console.warn('사진 로드 실패',u);return null}
@@ -3637,7 +3649,7 @@ async function makePhotoCards(art,cover,style,opts){
 }
 // 릴스: 기사 사진 2번째부터 → 전환용 추가 프레임(data URL, 화면 채움). 카드에 reelFrames로 저장
 async function prepReelFrames(art,opts){
-  opts=opts||{};const urls=(art.imgs||[]).slice(1,5);if(!urls.length)return [];
+  opts=opts||{};const urls=(art.imgs||[]).slice(1,opts.fill?3:5);if(!urls.length)return []; // AI 확장이면 최대 3장
   const results=new Array(urls.length).fill(null);let next=0,done=0;
   const one=async k=>{let data=null;try{data=await imgToDataURL(urls[k])}catch(e){return null}
     try{let fitted=null;if(opts.fill){try{const inp=await buildOutpaintInputs(data);if(inp.coverage<0.97){const raw=await outpaintOpenAI(inp.imageBlob,inp.maskBlob,OUTPAINT_PROMPT);fitted=await resizeToCard(raw)}}catch(e){console.warn('AI 채우기 실패 → 블러 채움',e)}}
@@ -3647,6 +3659,36 @@ async function prepReelFrames(art,opts){
   if(opts.progress)opts.progress(`릴스 전환 사진 ${urls.length}장 내려받는 중...`);
   await Promise.all([0,1,2].map(worker));
   return results.filter(Boolean);
+}
+// 지금 카드들(대표 사진 + 릴스 전환 사진) 중 사이즈가 안 맞는 사진을 GPT로 확장
+async function aiFillAllCards(){
+  if(!$oai.value.trim()){toast('OpenAI Key를 입력하세요 (좌측 API 섹션)');return}
+  sLoad('사이즈 안 맞는 사진 찾는 중...','');
+  const jobs=[];
+  for(const c of S.cards){
+    if(c.media&&c.mediaType==='image'){try{const inp=await buildOutpaintInputs(c.media);if(inp.coverage<0.97)jobs.push({c,kind:'main'})}catch(e){}}
+    (c.reelFrames||[]).forEach((f,k)=>jobs.push({c,kind:'frame',k}));
+  }
+  // 전환 사진은 실제로 안 맞는 것만
+  const real=[];for(const j of jobs){if(j.kind==='main'){real.push(j);continue}try{const inp=await buildOutpaintInputs(j.c.reelFrames[j.k]);if(inp.coverage<0.97)real.push(j)}catch(e){}}
+  hLoad();
+  if(!real.length){toast(`모든 사진이 이미 ${H()===1920?'릴스(9:16)':'게시물(4:5)'} 사이즈에 맞습니다`);return}
+  if(!await uiConfirm(`사이즈가 안 맞는 사진 ${real.length}장을 GPT로 확장해 ${H()===1920?'1080×1920':'1080×1350'}에 맞춥니다.\n(OpenAI 이미지 편집 ${real.length}회 비용 · 장당 수십 초)`,'AI로 맞추기'))return;
+  sLoad('🪄 AI로 사진 맞추는 중...',`0/${real.length}`);
+  let done=0,ok=0;let next=0;
+  const worker=async()=>{while(next<real.length){const j=real[next++];
+    const src=j.kind==='main'?j.c.media:j.c.reelFrames[j.k];
+    const f=await aiFitImage(src);
+    if(f.filled){ok++;if(j.kind==='main'){j.c.media=f.img;resetFraming(j.c);j.c.aiFilled=true}else j.c.reelFrames[j.k]=f.img}
+    done++;document.getElementById('lsu').textContent=`${done}/${real.length}장 완료`;}};
+  await Promise.all([0,1,2].map(worker));
+  saveSnap();hLoad();render();autoSave();
+  toast(`🪄 ${ok}/${real.length}장 AI로 맞춤 완료${ok<real.length?' (실패한 사진은 꽉 채우기로 표시)':''}`);
+}
+function aiFillNoteUpdate(){
+  const n=document.getElementById('hotAiFillNote'),row=document.getElementById('hotAiFillRow');if(!n||!row)return;
+  const m=reelFillMode();row.style.display=m==='ai'?'':'none';
+  n.innerHTML=$oai.value.trim()?`새로 만드는 카드는 사진이 자동으로 <b>${S.hotFmt==='reels'?'릴스 9:16':'게시물 4:5'}</b>에 맞게 확장됩니다. 원본 사진 부분은 그대로 두고 바깥만 이어 그립니다. 사진 1장당 OpenAI 이미지 편집 1회(수십 초). 비용 관리를 위해 기사당 사진은 최대 3장까지 씁니다.`:'⚠️ OpenAI Key가 없어 AI 확장 대신 <b>꽉 채우기</b>로 만들어집니다. 좌측 API 섹션에 OpenAI Key를 넣으세요.';
 }
 // 같은 기사에 속한 카드들의 인덱스 (표지 + 장들)
 const hotGroupIdx=id=>S.cards.map((c,i)=>c.hotArt&&c.hotArt.id===id?i:-1).filter(i=>i>=0);
@@ -3672,9 +3714,8 @@ async function buildHotCard(it,style,opts){
   // 여백 생기는 사진 → AI 채우기 (선택)
   let fillNote='';
   if(opts.fill&&c.media){
-    try{const inp=await buildOutpaintInputs(c.media);
-      if(inp.coverage<0.97){prog('사진 여백 AI 채우기...');const raw=await outpaintOpenAI(inp.imageBlob,inp.maskBlob,OUTPAINT_PROMPT);c.media=await resizeToCard(raw);resetFraming(c);art.bgIdx=-1;fillNote=' · 📐채움'}
-    }catch(e){console.warn('AI 채우기 실패',e);fillNote=' · 채우기 실패'}
+    const f=await aiFitImage(c.media,prog);
+    if(f.filled){c.media=f.img;resetFraming(c);c.aiFilled=true;fillNote=' · 🪄AI 확장'}else if(f.error)fillNote=' · AI 확장 실패(꽉 채우기)';
   }
   // 기사 안에 사진이 2장 이상이면 → 게시물: 나머지 사진을 사진 카드로 / 릴스: 한 영상에서 전환되는 추가 프레임으로
   let extra=[];
@@ -3715,7 +3756,7 @@ async function showReplaceOptions(idx){
 async function replaceHotCard(idx,it){
   const old=S.cards[idx];if(!old){toast('카드 없음');return}
   const style=extractStyle(old);
-  const wantFill=document.getElementById('hotAutoFill').checked&&!!$oai.value.trim();
+  const wantFill=aiFillOn();
   const note=(document.getElementById('hkNote').value||'').trim();
   sLoad(`${idx+1}번 카드 교체 중...`,it.title,['기사 본문·사진 수집','후킹 제목·요약 생성','카드 교체']);sStep(0);
   try{
@@ -3747,8 +3788,8 @@ async function autoHot(){
   const useV=document.getElementById('hotSrcView').checked,useC=document.getElementById('hotSrcCmt').checked;
   if(!useV&&!useC){toast('뉴스 소스를 하나 이상 선택하세요');return}
   const {name:psName,style}=hotPickedStyle();
-  const wantFill=document.getElementById('hotAutoFill').checked;
-  if(wantFill&&!$oai.value.trim()){toast('AI 채우기를 쓰려면 OpenAI Key가 필요합니다 (체크를 끄거나 키 입력)');return}
+  const wantFill=aiFillOn();
+  if(reelFillMode()==='ai'&&!$oai.value.trim())toast('OpenAI Key가 없어 AI 확장 대신 꽉 채우기로 만듭니다 (좌측 API 섹션에 키 입력)');
   const nonEmpty=S.cards.some(c=>c.media||c.img||(c.title&&c.title!=='제목'));const tok0=tokSnap();
   if(nonEmpty&&!await uiConfirm(`지금 카드 ${S.cards.length}장을 지우고 핫뉴스 ${n}개를 새로 만들까요?\n(제목·위치·로고 스타일: ${psName||'현재 카드 스타일'})`,'새로 만들기'))return;
   const stBox=document.getElementById('hotAutoStatus');const lines=[];
@@ -4204,7 +4245,7 @@ function hotInit(){
   const $=id=>document.getElementById(id);
   document.querySelectorAll('#hotFmtSeg button').forEach(b=>b.onclick=()=>{
     const f=b.dataset.fmt;if(S.hotFmt===f)return;
-    S.hotFmt=f;localStorage.setItem('hot_fmt',f);applyMode();render();if(typeof schedPreview==='function')schedPreview();
+    S.hotFmt=f;localStorage.setItem('hot_fmt',f);applyMode();render();if(typeof schedPreview==='function')schedPreview();if(typeof aiFillNoteUpdate==='function')aiFillNoteUpdate();
     toast(f==='reels'?'릴스 영상 형식 (1080×1920 · MP4)':'게시물 형식 (1080×1350 · PNG)');
   });
   const secs=$('hotSecs');secs.value=localStorage.getItem('hot_secs')||'7';secs.onchange=()=>{localStorage.setItem('hot_secs',secs.value);updateUI()};
@@ -4212,7 +4253,8 @@ function hotInit(){
   const rm=$('hotReelMulti');rm.checked=localStorage.getItem('hot_reel_multi')!=='0';rm.onchange=()=>{localStorage.setItem('hot_reel_multi',rm.checked?'1':'0');updateUI()};
   const rt=$('hotReelTr');rt.value=localStorage.getItem('hot_reel_tr')||'fade';rt.onchange=()=>localStorage.setItem('hot_reel_tr',rt.value);
   const rs=$('hotReelSfx');rs.checked=localStorage.getItem('hot_reel_sfx')!=='0';rs.onchange=()=>localStorage.setItem('hot_reel_sfx',rs.checked?'1':'0');
-  const rf=$('hotReelFill');rf.value=reelFillMode();rf.onchange=()=>{localStorage.setItem('hot_reel_fill',rf.value);render();toast(rf.value==='blur'?'사진 전체 + 흐린 배경으로 채웁니다':'사진을 화면에 꽉 채웁니다'+(rf.value==='cover'?' (영상에서 천천히 이동)':''))};
+  const rf=$('hotReelFill');rf.value=reelFillMode();rf.onchange=()=>{localStorage.setItem('hot_reel_fill',rf.value);render();aiFillNoteUpdate();toast(rf.value==='ai'?'새 카드는 사진을 AI로 사이즈에 맞게 확장합니다':rf.value==='blur'?'사진 전체 + 흐린 배경으로 채웁니다':'사진을 화면에 꽉 채웁니다'+(rf.value==='cover'?' (영상에서 천천히 이동)':''))};
+  $('hotAiFillAll').onclick=aiFillAllCards;aiFillNoteUpdate();$oai.addEventListener('input',aiFillNoteUpdate);
   // 관심 분야는 저장하지 않음 — 새로 접속하면 항상 비어 있음(placeholder 표시). 예전 저장값도 제거
   const tp=$('hotTopic');tp.value='';localStorage.removeItem('hot_topic');
   ['hotSrcView','hotSrcCmt'].forEach(id=>{const el=$(id);const v=localStorage.getItem(id);if(v!==null)el.checked=v==='1';el.onchange=()=>localStorage.setItem(id,el.checked?'1':'0')});
@@ -4231,7 +4273,6 @@ function hotInit(){
   // ⚡ 자동 생성
   const an=$('hotAutoN');an.value=localStorage.getItem('hot_auto_n')||'6';if(!an.value)an.value='6';
   const syncN=()=>{$('hotAutoNLbl').textContent=an.value;localStorage.setItem('hot_auto_n',an.value)};an.onchange=syncN;syncN();
-  const af=$('hotAutoFill');af.checked=localStorage.getItem('hot_auto_fill')==='1';af.onchange=()=>localStorage.setItem('hot_auto_fill',af.checked?'1':'0');
   const ash=$('hotAutoShop');ash.checked=localStorage.getItem('hot_auto_shop')==='1';ash.onchange=()=>localStorage.setItem('hot_auto_shop',ash.checked?'1':'0');
   const hp=$('hotPsSel');hp.onchange=()=>{localStorage.setItem('hot_ps',hp.value);schedPreview();toast(hp.value?`자동 생성 스타일: ${hp.value}`:'자동 생성 스타일: 현재 카드 그대로')};
   if(typeof refreshPSDropdown==='function')refreshPSDropdown();
