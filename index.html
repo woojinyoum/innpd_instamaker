@@ -1293,30 +1293,41 @@ async function buildImagePrompt(c){
     return `Editorial vertical background image about: ${c.title||'news'}. ${style||'cinematic, high quality'}. No text in image.`;
   }
 }
+// OpenAI 이미지 오류 여러 개 중 진짜 원인 하나를 한국어로 (모델 없음/옵션 오류는 뒤로)
+function openAIImgError(errs){
+  const all=errs.map(e=>String(e.text||'')).join(' ');
+  if(errs.some(e=>e.status===401)||/invalid_api_key|Incorrect API key/i.test(all))return 'OpenAI 키가 잘못되었습니다 → 좌측 API 섹션의 OpenAI Key를 다시 확인하세요';
+  if(/must be verified|verify (your )?organi[sz]ation|organi[sz]ation (is )?not verified|organi[sz]ation verification/i.test(all))return 'OpenAI 조직 인증이 필요합니다 → platform.openai.com 왼쪽 아래 Personal → Organization settings → General → Verify Organization';
+  if(/insufficient_quota|billing_hard_limit|exceeded your current quota|billing limit/i.test(all))return 'OpenAI 크레딧이 부족합니다 → platform.openai.com 왼쪽 아래 Personal → Organization settings → Billing에서 충전';
+  if(/content_policy|moderation_blocked|safety system|rejected by the safety/i.test(all))return '이미지 내용이 OpenAI 안전 정책에 걸렸습니다 → 다른 사진이나 스타일 문구로 다시 시도하세요';
+  if(errs.some(e=>e.status===429))return 'OpenAI 요청 한도 초과 → 1분 뒤 다시 시도하세요';
+  const real=errs.find(e=>!/model_not_found|does not exist|not found|Unknown parameter|invalid model/i.test(String(e.text||'')))||errs[0];
+  return real?`OpenAI 오류 (${real.model}${real.status?' '+real.status:''}): ${String(real.text||'').slice(0,160)}`:'이미지 생성 실패';
+}
 async function genImageOpenAI(prompt){
   const key=$oai.value.trim();if(!key)throw Error('OpenAI Key를 입력하세요');
-  // GPT Image 2 (latest); fallback to gpt-image-1 then dall-e-3
+  // GPT 이미지 모델만 사용 (항상 base64로 돌려주므로 response_format 옵션을 보내지 않음). dall-e-3는 제외
   const bodies=[
     {model:'gpt-image-2',prompt,size:'1024x1536',n:1,quality:'high'},
     {model:'gpt-image-1',prompt,size:'1024x1536',n:1,quality:'high'},
-    {model:'dall-e-3',prompt,size:'1024x1792',n:1,response_format:'b64_json',quality:'hd'}
+    {model:'gpt-image-1-mini',prompt,size:'1024x1536',n:1,quality:'high'}
   ];
-  let lastErr='';
+  const errs=[];
   for(const body of bodies){
     try{
       const r=await fetch('https://api.openai.com/v1/images/generations',{
         method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},body:JSON.stringify(body)
       });
-      if(!r.ok){const t=await r.text();lastErr=`${r.status}: ${t.slice(0,180)}`;continue}
+      if(!r.ok){const t=await r.text();errs.push({model:body.model,status:r.status,text:t});console.warn('이미지 생성 실패',body.model,r.status,t.slice(0,200));if(r.status===401)break;continue}
       const d=await r.json();
       const b64=d.data&&d.data[0]&&d.data[0].b64_json;
       if(b64)return 'data:image/png;base64,'+b64;
       const url=d.data&&d.data[0]&&d.data[0].url;
       if(url)return url; // fallback (may taint canvas)
-      lastErr='응답에 이미지 없음';
-    }catch(e){lastErr=e.message}
+      errs.push({model:body.model,status:0,text:'응답에 이미지 없음'});
+    }catch(e){errs.push({model:body.model,status:0,text:e.message})}
   }
-  throw Error(lastErr||'이미지 생성 실패');
+  throw Error(openAIImgError(errs));
 }
 // Resize/crop generated image to exact card size (1080x1350 or 1080x1920)
 async function resizeToCard(dataUrl){
@@ -1341,7 +1352,7 @@ async function editImageOpenAI(dataUrl,prompt){
   const blob=await (await fetch(dataUrl)).blob();
   const size='1024x1536';
   const models=['gpt-image-2','gpt-image-1'];
-  let lastErr='';
+  const errs=[];
   for(const model of models){
     try{
       const fd=new FormData();
@@ -1350,16 +1361,16 @@ async function editImageOpenAI(dataUrl,prompt){
       fd.append('prompt',prompt);
       fd.append('size',size);
       const r=await fetch('https://api.openai.com/v1/images/edits',{method:'POST',headers:{'Authorization':'Bearer '+key},body:fd});
-      if(!r.ok){const t=await r.text();lastErr=`${r.status}: ${t.slice(0,180)}`;continue}
+      if(!r.ok){const t=await r.text();errs.push({model,status:r.status,text:t});console.warn('이미지 편집 실패',model,r.status,t.slice(0,200));if(r.status===401)break;continue}
       const d=await r.json();
       const b64=d.data&&d.data[0]&&d.data[0].b64_json;
       if(b64)return 'data:image/png;base64,'+b64;
       const url=d.data&&d.data[0]&&d.data[0].url;
       if(url)return url;
-      lastErr='편집 결과 없음';
-    }catch(e){lastErr=e.message}
+      errs.push({model,status:0,text:'편집 결과 없음'});
+    }catch(e){errs.push({model,status:0,text:e.message})}
   }
-  throw Error(lastErr||'이미지 편집 실패');
+  throw Error(openAIImgError(errs));
 }
 async function runImageEdit(prompt,loadingMsgs,doneMsg,keepFraming){
   const c=cur();if(!c){toast('카드 없음');return}
@@ -1406,7 +1417,7 @@ async function outpaintOpenAI(imageBlob,maskBlob,prompt){
   const key=$oai.value.trim();if(!key)throw Error('OpenAI Key 필요');
   // gpt-image-2 → gpt-image-1(원본 보존 모드) → gpt-image-1 순으로 시도
   const attempts=[{model:'gpt-image-2'},{model:'gpt-image-1',input_fidelity:'high'},{model:'gpt-image-1'}];
-  let lastErr='';
+  const errs=[];
   for(const at of attempts){
     try{
       const fd=new FormData();
@@ -1414,14 +1425,14 @@ async function outpaintOpenAI(imageBlob,maskBlob,prompt){
       fd.append('prompt',prompt);fd.append('size','1024x1536');fd.append('quality','high');
       if(at.input_fidelity)fd.append('input_fidelity',at.input_fidelity);
       const r=await fetch('https://api.openai.com/v1/images/edits',{method:'POST',headers:{'Authorization':'Bearer '+key},body:fd});
-      if(!r.ok){const t=await r.text();lastErr=`${r.status}: ${t.slice(0,180)}`;continue}
+      if(!r.ok){const t=await r.text();errs.push({model:at.model,status:r.status,text:t});console.warn('AI 확장 실패',at.model,r.status,t.slice(0,200));if(r.status===401)break;continue}
       const d=await r.json();
       const b64=d.data&&d.data[0]&&d.data[0].b64_json;if(b64)return 'data:image/png;base64,'+b64;
       const url=d.data&&d.data[0]&&d.data[0].url;if(url)return url;
-      lastErr='편집 결과 없음';
-    }catch(e){lastErr=e.message}
+      errs.push({model:at.model,status:0,text:'편집 결과 없음'});
+    }catch(e){errs.push({model:at.model,status:0,text:e.message})}
   }
-  throw Error(lastErr||'화면 채우기 실패');
+  throw Error(openAIImgError(errs));
 }
 async function runOutpaint(){
   const c=cur();if(!c){toast('카드 없음');return}
