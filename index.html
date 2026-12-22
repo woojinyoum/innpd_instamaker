@@ -231,9 +231,10 @@ body.mode-shop .shopItem .hk{font-size:14px}
   <aside class="panel">
     <h3>API</h3>
     <div class="field"><label>Claude Key <label id="lockLabel" style="display:inline;cursor:pointer;margin-left:6px;color:var(--acc)"><input type="checkbox" id="lockApi" style="display:none"/><span id="lockIcon">🔓 잠금</span></label></label><input type="password" id="apiKey" placeholder="sk-ant-..."/></div>
-    <div class="field"><label>모델 (제목·요약에 사용)</label><select id="model"><option value="claude-sonnet-5-5" selected>Sonnet 5.5 (추천 · 가성비)</option><option value="claude-opus-5-5">Opus 5.5 (고품질)</option><option value="claude-haiku-5-5">Haiku 5.5 (가장 저렴)</option><option value="claude-fable-5-1">Fable 5.1 (최고가)</option><optgroup label="이전 모델"><option value="claude-opus-4-8">Opus 4.8</option><option value="claude-opus-4-7">Opus 4.7</option><option value="claude-opus-4-6">Opus 4.6</option><option value="claude-sonnet-4-6">Sonnet 4.6</option><option value="claude-fable-5">Fable 5</option><option value="claude-haiku-4-5-20251001">Haiku 4.5</option></optgroup></select></div>
-    <label class="hchk" style="margin-bottom:8px;line-height:1.4"><input type="checkbox" id="saveMode" checked/>💰 토큰 절약 모드 — 뉴스 고르기는 Haiku 5.5, 쇼핑 검색은 Sonnet 5.5로 처리 (제목·요약은 위 모델)</label>
+    <div class="field"><label>모델 (제목·요약에 사용) <span id="mdlRefresh" style="cursor:pointer;margin-left:6px;color:var(--acc)" title="입력한 키로 지금 쓸 수 있는 최신 모델을 불러옵니다">🔄 최신 모델 불러오기</span></label><select id="model"></select><div id="mdlState" style="font-size:10px;color:var(--dim);margin-top:3px"></div></div>
+    <label class="hchk" style="margin-bottom:8px;line-height:1.4"><input type="checkbox" id="saveMode" checked/>💰 토큰 절약 모드 — 뉴스 고르기는 Haiku 5.5, 쇼핑 검색은 Sonnet 5.6으로 처리 (제목·요약은 위 모델)</label>
     <div class="field"><label>OpenAI Key (이미지 생성용) <label id="lockLabel2" style="display:inline;cursor:pointer;margin-left:6px;color:var(--acc)"><input type="checkbox" id="lockOai" style="display:none"/><span id="lockIcon2">🔓 잠금</span></label></label><input type="password" id="oaiKey" placeholder="sk-..."/></div>
+    <div class="field"><label>이미지 모델 (OpenAI)</label><select id="imgModel"></select></div>
     <div class="field"><label>지침 (분석 & 번역 공통, 선택)</label><textarea id="trPrompt" placeholder="예) 제목은 숫자 포함, 본문은 존댓말, 전문용어 유지 등" style="width:100%;min-height:70px;background:var(--bg);border:1px solid var(--brd);color:var(--txt);border-radius:7px;padding:8px;font-size:12px;font-family:inherit;resize:vertical"></textarea></div>
     <div class="sep"></div>
 
@@ -837,7 +838,76 @@ const mk=()=>({id:crypto.randomUUID(),img:null,media:null,mediaType:null,mvy:0,m
 
 /* Persist */
 const $k=document.getElementById('apiKey');$k.value=localStorage.getItem('ak')||'';$k.onchange=()=>localStorage.setItem('ak',$k.value);
-const $m=document.getElementById('model');$m.value=localStorage.getItem('am')||'claude-sonnet-5-5';if(!$m.value)$m.value='claude-sonnet-5-5';$m.onchange=()=>localStorage.setItem('am',$m.value);
+const $m=document.getElementById('model');
+/* 모델 목록: 기본 목록(2026-12-22 기준) + 키가 있으면 각 회사의 /v1/models 에서 실제 사용 가능한 최신 목록을 받아 교체 */
+const CL_DEFAULT='claude-sonnet-5-6';
+const CL_STATIC=[['claude-sonnet-5-6','Sonnet 5.6'],['claude-opus-5-6','Opus 5.6'],['claude-haiku-5-5','Haiku 5.5'],['claude-fable-5-2','Fable 5.2'],['claude-sonnet-5-5','Sonnet 5.5'],['claude-opus-5-5','Opus 5.5'],['claude-fable-5-1','Fable 5.1'],['claude-opus-4-8','Opus 4.8'],['claude-opus-4-7','Opus 4.7'],['claude-opus-4-6','Opus 4.6'],['claude-sonnet-4-6','Sonnet 4.6'],['claude-fable-5','Fable 5'],['claude-haiku-4-5-20251001','Haiku 4.5']].map(([id,name])=>({id,name,line:id.split('-')[1]}));
+const CL_NOTE={sonnet:'추천 · 가성비',opus:'고품질',haiku:'가장 저렴',fable:'최고가'},CL_ORDER=['sonnet','opus','haiku','fable'];
+const cachedList=k=>{try{const v=JSON.parse(localStorage.getItem(k)||'null');return v&&Array.isArray(v.list)&&v.list.length?v:null}catch(e){return null}};
+function renderClaudeModels(want){
+  const c=cachedList('am_list'),list=c?c.list:CL_STATIC;
+  const newest={};list.forEach(m=>{if(!newest[m.line])newest[m.line]=m}); // 목록은 최신순 → 종류별 첫 번째가 최신
+  const rank=l=>{const i=CL_ORDER.indexOf(l);return i<0?99:i};
+  const top=Object.values(newest).sort((a,b)=>rank(a.line)-rank(b.line));
+  $m.innerHTML='';const opt=(m,note)=>{const o=document.createElement('option');o.value=m.id;o.textContent=m.name+(note?` (${note})`:'');return o};
+  top.forEach(m=>$m.appendChild(opt(m,CL_NOTE[m.line])));
+  const old=list.filter(m=>!top.includes(m));
+  if(old.length){const g=document.createElement('optgroup');g.label='이전 모델';old.forEach(m=>g.appendChild(opt(m)));$m.appendChild(g)}
+  const has=v=>v&&list.some(m=>m.id===v);
+  $m.value=has(want)?want:has(CL_DEFAULT)?CL_DEFAULT:(top[0]||list[0]).id; // 종료된 모델이 저장돼 있으면 기본 모델로
+  const st=document.getElementById('mdlState');if(st)st.textContent=c?`내 키로 쓸 수 있는 모델 ${list.length}개 · ${new Date(c.at).toLocaleDateString('ko-KR')} 확인`:'';
+}
+async function refreshClaudeModels(){
+  const k=$k.value.trim();if(!k)throw Error('Claude Key를 먼저 입력하세요');
+  const r=await fetch('https://api.anthropic.com/v1/models?limit=100',{headers:{'x-api-key':k,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'}});
+  if(!r.ok)throw Error(friendlyApiError(r.status,await r.text()));
+  const d=await r.json();
+  const list=(d.data||[]).filter(m=>m&&/^claude-/.test(m.id||'')).sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||'')))
+    .map(m=>({id:m.id,name:String(m.display_name||m.id).replace(/^Claude\s+/,''),line:m.line||m.id.split('-')[1]}));
+  if(!list.length)throw Error('Claude 모델 목록이 비어 있습니다');
+  localStorage.setItem('am_list',JSON.stringify({at:Date.now(),list}));renderClaudeModels(localStorage.getItem('am')||$m.value);return list.length;
+}
+renderClaudeModels(localStorage.getItem('am'));$m.onchange=()=>localStorage.setItem('am',$m.value);
+/* OpenAI 이미지 모델: sunburst=정밀 편집, flare=빠른 생성 */
+const $im=document.getElementById('imgModel');
+const IMG_STATIC=['gpt-image-2.6-sunburst','gpt-image-2.6-flare','gpt-image-2.5-sunburst','gpt-image-2.5-flare','gpt-image-2'];
+const imgParse=id=>{const m=String(id).match(/^gpt-image-(\d+(?:\.\d+)?)(?:-(sunburst|flare))?$/);return m&&+m[1]>=2?{id,ver:+m[1],kind:m[2]||''}:null}; // 1세대(gpt-image-1·1.5·mini)는 OpenAI에서 종료
+function imgAvail(){const c=cachedList('oai_list');return (c?c.list:IMG_STATIC).map(imgParse).filter(Boolean)}
+// 시도 순서: 직접 고른 모델 → 최신 버전부터 (생성은 flare, 확장·보정은 sunburst 우선)
+function imgModels(use){
+  const pref=use==='gen'?'flare':'sunburst';
+  const sorted=imgAvail().sort((a,b)=>b.ver-a.ver||(b.kind===pref)-(a.kind===pref)).map(m=>m.id);
+  const pick=$im.value;return [...new Set(pick&&pick!=='auto'?[pick,...sorted]:sorted)].slice(0,4);
+}
+function renderImgModels(want){
+  const L=imgAvail().sort((a,b)=>b.ver-a.ver||(b.kind==='sunburst')-(a.kind==='sunburst'));
+  $im.innerHTML='<option value="auto">자동 — 항상 최신 모델 (추천)</option>';
+  L.forEach(m=>{const o=document.createElement('option');o.value=m.id;o.textContent=`GPT Image ${m.ver}${m.kind==='sunburst'?' Sunburst (정밀)':m.kind==='flare'?' Flare (빠름)':''}`;$im.appendChild(o)});
+  $im.value=L.some(m=>m.id===want)?want:'auto';
+}
+async function refreshImgModels(){
+  const k=$oai.value.trim();if(!k)throw Error('OpenAI Key를 먼저 입력하세요');
+  const r=await fetch('https://api.openai.com/v1/models',{headers:{'Authorization':'Bearer '+k}});
+  if(!r.ok)throw Error(r.status===401?'OpenAI 키가 잘못되었습니다':'OpenAI 모델 목록을 가져오지 못했습니다 ('+r.status+')');
+  const list=((await r.json()).data||[]).map(m=>m.id).filter(imgParse);
+  if(!list.length)throw Error('이 OpenAI 키로 쓸 수 있는 이미지 모델이 없습니다');
+  localStorage.setItem('oai_list',JSON.stringify({at:Date.now(),list}));renderImgModels(localStorage.getItem('img_model'));return list.length;
+}
+renderImgModels(localStorage.getItem('img_model'));$im.onchange=()=>localStorage.setItem('img_model',$im.value);
+document.getElementById('mdlRefresh').onclick=async e=>{
+  e.preventDefault();const st=document.getElementById('mdlState');st.textContent='불러오는 중...';const msg=[];
+  if($k.value.trim())await refreshClaudeModels().then(n=>msg.push(`Claude ${n}개`),e=>msg.push('Claude: '+e.message));
+  if($oai.value.trim())await refreshImgModels().then(n=>msg.push(`OpenAI 이미지 ${n}개`),e=>msg.push('OpenAI: '+e.message));
+  renderClaudeModels($m.value);toast(msg.length?'모델 목록 · '+msg.join(' · '):'키를 먼저 입력하세요');
+};
+// 접속 시(하루 1번)·키를 바꿨을 때 자동 갱신. 실패하면 기존 목록 그대로 사용
+const staleList=k=>{const c=cachedList(k);return !c||Date.now()-c.at>864e5};
+setTimeout(()=>{
+  if($k.value.trim()&&staleList('am_list'))refreshClaudeModels().catch(e=>console.warn('Claude 모델 목록',e.message));
+  if($oai.value.trim()&&staleList('oai_list'))refreshImgModels().catch(e=>console.warn('OpenAI 모델 목록',e.message));
+  $k.addEventListener('change',()=>{localStorage.removeItem('am_list');if($k.value.trim())refreshClaudeModels().catch(e=>console.warn(e.message));else renderClaudeModels($m.value)});
+  $oai.addEventListener('change',()=>{localStorage.removeItem('oai_list');if($oai.value.trim())refreshImgModels().catch(e=>console.warn(e.message));else renderImgModels($im.value)});
+},0);
 {const sm=document.getElementById('saveMode');if(sm){sm.checked=localStorage.getItem('save_mode')!=='0';sm.onchange=()=>localStorage.setItem('save_mode',sm.checked?'1':'0')}}
 const $tp=document.getElementById('trPrompt');$tp.value=localStorage.getItem('tr_prompt')||'';$tp.oninput=()=>localStorage.setItem('tr_prompt',$tp.value);
 const $oai=document.getElementById('oaiKey');$oai.value=localStorage.getItem('oai')||'';$oai.onchange=()=>localStorage.setItem('oai',$oai.value);
@@ -964,9 +1034,11 @@ function friendlyApiError(status,text){
 }
 const isFatalApiError=msg=>/크레딧이 부족|키가 잘못|요청 한도 초과|모델을 사용할 수 없/.test(String(msg||''));
 // ── 모델별 요청 옵션 (토큰 절약) ──
-const MODEL_LITE='claude-haiku-5-5',MODEL_SHOP='claude-sonnet-5-5';
+const MODEL_LITE='claude-haiku-5-5',MODEL_SHOP='claude-sonnet-5-6';
 const saveOn=()=>{const el=document.getElementById('saveMode');return el?el.checked:true};
-const FALLBACK_RE=/opus-5-5|sonnet-5-5|fable-5-1|fable-5-2/;
+const FALLBACK_RE=/opus-5$|opus-5-[56]|sonnet-5-[56]|fable-5-[12]/;
+// 5세대부터는 '생각' 토큰도 max_tokens에 포함 → 답이 중간에 잘리지 않게 여유를 더함 (상한일 뿐, 쓴 만큼만 과금)
+const capTokens=(m,max)=>/-4-\d|claude-3|haiku-5-5/.test(m||'')?max:max+6000;
 function modelBody(model,effort){
   const b={};const m=model||'';
   // effort: Haiku 4.5·Sonnet 4.5 등 구형은 미지원
@@ -998,7 +1070,7 @@ async function claudeFetch(payload,k){
 const api=async({sys,content,max=2000,model,effort})=>{
   const k=$k.value.trim();if(!k)throw Error('API 키');
   const mdl=model||$m.value;
-  const payload=Object.assign({model:mdl,max_tokens:max,system:sys,messages:[{role:'user',content}]},modelBody(mdl,effort));
+  const payload=Object.assign({model:mdl,max_tokens:capTokens(mdl,max),system:sys,messages:[{role:'user',content}]},modelBody(mdl,effort));
   console.log('%c[API 전송]','color:#0ea5e9;font-weight:bold',{model:mdl,effort,system:sys,userContent:content});
   const r=await claudeFetch(payload,k);
   if(!r.ok){const t=await r.text();
@@ -1015,7 +1087,7 @@ const apiTools=async({sys,content,tools,max=2500,maxTurns=2,model,effort})=>{
   const mdl=model||$m.value;
   const messages=[{role:'user',content}];let text='',raw='';
   for(let turn=0;turn<maxTurns;turn++){
-    const payload=Object.assign({model:mdl,max_tokens:max,system:sys,messages,tools},modelBody(mdl,effort));
+    const payload=Object.assign({model:mdl,max_tokens:capTokens(mdl,max),system:sys,messages,tools},modelBody(mdl,effort));
     console.log('%c[API+tools 전송]','color:#0ea5e9;font-weight:bold',{model:mdl,tools:tools.map(t=>t.type)});
     const r=await claudeFetch(payload,k);
     if(!r.ok){const t=await r.text();
@@ -1283,7 +1355,7 @@ document.getElementById('hkWeapon').onchange=e=>localStorage.setItem('hk_weapon'
 // 1) Build a vivid English image prompt from card title+body (via Claude), 2) generate via OpenAI images API
 async function buildImagePrompt(c){
   const style=(document.getElementById('aiStyle').value||'').trim();
-  const sys='You are an expert prompt engineer for AI image generation (DALL-E / gpt-image). Given Korean Instagram card-news content, output ONE vivid, detailed English image prompt for a striking vertical background image. No text/letters in the image. Focus on mood, subject, composition, lighting, color. Return ONLY the prompt text, no quotes, no explanation.';
+  const sys='You are an expert prompt engineer for AI image generation (GPT Image). Given Korean Instagram card-news content, output ONE vivid, detailed English image prompt for a striking vertical background image. No text/letters in the image. Focus on mood, subject, composition, lighting, color. Return ONLY the prompt text, no quotes, no explanation.';
   const txt=`Card title: ${c.title||''}\nBody: ${(c.body||'').slice(0,600)}\n${style?'Preferred visual style: '+style:''}\n\nWrite one image-generation prompt (English, ~40-70 words). Vertical ${H()===1920?'9:16 (full-screen reels)':'4:5'} composition with the main subject centered and safe margin at the bottom for a caption, editorial/thumbnail quality, NO text or words rendered in the image.`;
   try{
     const r=await api({sys,content:[{type:'text',text:txt}],max:400});
@@ -1306,12 +1378,8 @@ function openAIImgError(errs){
 }
 async function genImageOpenAI(prompt){
   const key=$oai.value.trim();if(!key)throw Error('OpenAI Key를 입력하세요');
-  // GPT 이미지 모델만 사용 (항상 base64로 돌려주므로 response_format 옵션을 보내지 않음). dall-e-3는 제외
-  const bodies=[
-    {model:'gpt-image-2',prompt,size:'1024x1536',n:1,quality:'high'},
-    {model:'gpt-image-1',prompt,size:'1024x1536',n:1,quality:'high'},
-    {model:'gpt-image-1-mini',prompt,size:'1024x1536',n:1,quality:'high'}
-  ];
+  // GPT 이미지 모델은 항상 base64로 돌려주므로 response_format 옵션을 보내지 않음
+  const bodies=imgModels('gen').map(model=>({model,prompt,size:'1024x1536',n:1,quality:'high'}));
   const errs=[];
   for(const body of bodies){
     try{
@@ -1346,12 +1414,12 @@ async function resizeToCard(dataUrl){
   });
 }
 // ===== AI 이미지 보정 (OpenAI images/edits) =====
-// 현재 이미지를 입력으로 받아 프롬프트대로 편집한 결과를 돌려줌 (gpt-image-2 → gpt-image-1 폴백)
+// 현재 이미지를 입력으로 받아 프롬프트대로 편집한 결과를 돌려줌 (고른 모델 → 최신 모델 순)
 async function editImageOpenAI(dataUrl,prompt){
   const key=$oai.value.trim();if(!key)throw Error('OpenAI Key 필요');
   const blob=await (await fetch(dataUrl)).blob();
   const size='1024x1536';
-  const models=['gpt-image-2','gpt-image-1'];
+  const models=imgModels('edit');
   const errs=[];
   for(const model of models){
     try{
@@ -1415,15 +1483,14 @@ async function buildOutpaintInputs(src){
 const OUTPAINT_PROMPT='Extend this photograph outward to fill the entire frame. Seamlessly continue the existing scene, background, environment, perspective, lighting, colors and film grain into the transparent areas so the result looks like one single, naturally wider and taller photograph taken by the same camera. Keep the existing photo region exactly as it is: do not alter, crop, repaint, or move it. Do not add new people, faces, text, letters, logos, borders or watermarks.';
 async function outpaintOpenAI(imageBlob,maskBlob,prompt){
   const key=$oai.value.trim();if(!key)throw Error('OpenAI Key 필요');
-  // gpt-image-2 → gpt-image-1(원본 보존 모드) → gpt-image-1 순으로 시도
-  const attempts=[{model:'gpt-image-2'},{model:'gpt-image-1',input_fidelity:'high'},{model:'gpt-image-1'}];
+  // 2세대부터는 입력 사진을 항상 고충실도로 처리 → input_fidelity 옵션을 보내지 않음
+  const attempts=imgModels('edit').map(model=>({model}));
   const errs=[];
   for(const at of attempts){
     try{
       const fd=new FormData();
       fd.append('model',at.model);fd.append('image',imageBlob,'image.png');fd.append('mask',maskBlob,'mask.png');
       fd.append('prompt',prompt);fd.append('size','1024x1536');fd.append('quality','high');
-      if(at.input_fidelity)fd.append('input_fidelity',at.input_fidelity);
       const r=await fetch('https://api.openai.com/v1/images/edits',{method:'POST',headers:{'Authorization':'Bearer '+key},body:fd});
       if(!r.ok){const t=await r.text();errs.push({model:at.model,status:r.status,text:t});console.warn('AI 확장 실패',at.model,r.status,t.slice(0,200));if(r.status===401)break;continue}
       const d=await r.json();
