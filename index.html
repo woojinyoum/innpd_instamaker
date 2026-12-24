@@ -329,6 +329,17 @@ body.mode-shop .shopItem .hk{font-size:14px}
       <div id="hotAutoStatus" style="display:none;margin-top:8px;font-size:10px;line-height:1.6;color:var(--dim);max-height:150px;overflow:auto;padding:6px 8px;background:var(--panel2);border-radius:6px;white-space:pre-wrap"></div>
       <button class="w100 gh" id="hotMemoBtn" style="display:none;margin-top:6px">📝 본문 메모장(.txt)만 받기</button>
     </fieldset>
+    <fieldset id="hotTrBox" style="display:none;border:1px solid var(--acc);border-radius:8px;padding:8px 10px;margin:10px 0 0;background:rgba(124,92,255,.06)">
+      <legend style="font-size:11px;color:var(--acc);padding:0 6px;font-weight:600">🌐 번역해서 다운로드</legend>
+      <div class="tip" style="font-size:10px;margin-bottom:8px">만든 카드의 제목·본문·해시태그를 한 번에 번역합니다. 사진·로고·제목 위치는 그대로이고, 원본도 남아 있어 언제든 다시 볼 수 있어요.</div>
+      <div class="row" style="align-items:center">
+        <select id="hotTrLang" aria-label="번역할 언어" style="flex:1;min-width:0"></select>
+        <button id="hotTrBtn" style="flex:1.3">🌐 번역</button>
+      </div>
+      <div class="mkseg" id="hotTrView" style="display:none;margin-top:8px"></div>
+      <div id="hotTrInfo" style="display:none;margin-top:8px;font-size:10px;line-height:1.6;color:var(--dim);max-height:170px;overflow:auto;padding:6px 8px;background:var(--panel2);border-radius:6px;white-space:pre-wrap"></div>
+      <button class="w100" id="hotTrDl" style="margin-top:8px">⬇ 다운로드</button>
+    </fieldset>
     <div id="hotList" style="margin-top:8px"></div>
     <details style="margin-top:8px">
       <summary style="font-size:11px;color:var(--dim);cursor:pointer">🔎 직접 찾기 (키워드 검색 / 기사 URL)</summary>
@@ -1336,7 +1347,8 @@ function showHkResult(parsed,weapon){
       let c=cur();if(!c){toast('카드 없음');return}
       // 사진 카드(제목 없는 장)에는 글을 넣지 않음 → 같은 기사의 제목 카드에 적용
       if(c.hotSlide>0&&c.hotArt){const cv=S.cards.find(x=>x.hotArt&&x.hotArt.id===c.hotArt.id&&!x.hotSlide);if(cv){c=cv;go(S.cards.indexOf(cv));toast('사진 카드에는 글을 넣지 않아요 → 제목 카드에 적용')}}
-      saveSnap();c.title=cd.title||c.title;if(body&&!c.body)c.body=body;if(S.mode==='hot')S.ko={title:c.title,body:c.body};render();rEd();toast('제목 적용: '+cd.title);
+      saveSnap();const wasTr=trOn(c);if(wasTr)trShow('orig',true);
+      c.title=cd.title||c.title;if(body&&!c.body)c.body=body;if(S.mode==='hot')S.ko={title:c.title,body:c.body};render();rEd();toast(wasTr?'원본 제목을 바꿨습니다 → "🌐 번역"을 누르면 이 카드만 새로 번역합니다':'제목 적용: '+cd.title);
     };
     box.appendChild(row);
   });
@@ -1576,6 +1588,7 @@ document.querySelectorAll('input[name="aiMode"]').forEach(r=>r.onchange=()=>{
 /* Translate */
 document.getElementById('trBtn').onclick=async()=>{
   if(!S.cards.length){toast('카드 없음');return}const l=document.getElementById('lang').value;
+  if(S.mode==='hot'&&S.cards.some(c=>c&&c.hotArt)){hotTranslate(l);return} // 핫뉴스는 카드별 번역(원본 보관)
   // Save snapshot before translate so user can undo if anything goes wrong
   saveSnap();
   // Backup media/img/logo/style fields for explicit restoration after translate
@@ -2358,7 +2371,7 @@ const fileOf=f=>new File([f.blob],f.name,{type:f.blob.type||(f.type==='video'?'v
 async function downloadZipOrSingle(files){
   if(files.length===1){const u=URL.createObjectURL(files[0].blob);dL(u,files[0].name);setTimeout(()=>URL.revokeObjectURL(u),3000);return}
   const z=new JSZip;for(const f of files)z.file(f.name,f.blob);
-  const b=await z.generateAsync({type:'blob'});const u=URL.createObjectURL(b);dL(u,S.mode==='hot'?`hotnews_${todayStr()}.zip`:'cards.zip');setTimeout(()=>URL.revokeObjectURL(u),3000);
+  const b=await z.generateAsync({type:'blob'});const u=URL.createObjectURL(b);dL(u,S.mode==='hot'?`hotnews_${todayStr()}${trSfx()}.zip`:'cards.zip');setTimeout(()=>URL.revokeObjectURL(u),3000);
 }
 function showSaveSheet(files,memoFile){
   document.querySelectorAll('.save-sheet').forEach(x=>x.remove());
@@ -2409,7 +2422,7 @@ document.getElementById('dlBtn').onclick=async()=>{
         // Export as MP4 via canvas + MediaRecorder
         sLoad('동영상 렌더링...',`카드 ${i+1}`);
         const blob=await renderVideoCard(c);
-        files.push({name:`card-${i+1}.mp4`,blob,type:'video'});
+        files.push({name:`card-${i+1}${trSfx()}.mp4`,blob,type:'video'});
       }else if(S.mode==='hot'&&S.hotFmt==='reels'){
         // 핫뉴스 릴스: 정지 이미지 카드 → N초 MP4 (천천히 확대 효과 선택)
         const secs=+((document.getElementById('hotSecs')||{}).value||7);
@@ -2418,11 +2431,11 @@ document.getElementById('dlBtn').onclick=async()=>{
         const frames=multi?c.reelFrames:[];
         sLoad('릴스 영상 렌더링...',`카드 ${i+1} · ${frames.length?`${reelTotalSecs(frames.length+1,secs)}초 (사진 ${frames.length+1}장 전환)`:secs+'초'}`);
         const blob=await renderStillVideoCard(c,secs,kb,{frames,transition:(document.getElementById('hotReelTr')||{}).value||'fade',sfx:(document.getElementById('hotReelSfx')||{checked:true}).checked});
-        files.push({name:`reels-${i+1}.${/webm/.test(blob.type)?'webm':'mp4'}`,blob,type:'video'});
+        files.push({name:`reels-${i+1}${trSfx()}.${/webm/.test(blob.type)?'webm':'mp4'}`,blob,type:'video'});
       }else{
         // Export as PNG via Canvas (accurate aspect ratio)
         const blob=await renderImageCard(c);
-        files.push({name:`card-${i+1}.png`,blob,type:'image'});
+        files.push({name:`card-${i+1}${trSfx()}.png`,blob,type:'image'});
       }
     }
     hLoad();
@@ -2579,7 +2592,7 @@ function drawOverlay(ctx,c,logoImg,ovImgs){
 }
 
 /* Render image card to PNG blob */
-async function ensureFont(c){try{const w=c.t.w||'900',z=c.t.z||80,f=c.t.f||'Pretendard';await document.fonts.load(`${w} ${z}px '${f}'`);await document.fonts.load(`${w} ${z}px 'Noto Sans KR'`);await document.fonts.ready}catch(e){}}
+async function ensureFont(c){try{const w=c.t.w||'900',z=c.t.z||80,f=c.t.f||'Pretendard';const tx=stripBrace(c.title)||' ';await document.fonts.load(`${w} ${z}px '${f}'`,tx);await document.fonts.load(`${w} ${z}px 'Noto Sans KR'`,tx);await document.fonts.ready}catch(e){}}
 async function renderImageCard(c){
   await ensureFont(c);
   const HH=H();
@@ -2935,7 +2948,7 @@ function refreshPSDropdown(){
   const hs=document.getElementById('hotPsSel');
   if(hs){const hc=hs.value||localStorage.getItem('hot_ps')||'';hs.innerHTML='<option value="">현재 카드 스타일 그대로</option>'+names.map(n=>`<option value="${n.replace(/"/g,'&quot;')}">${psLabel(n,ps[n])}</option>`).join('');hs.value=ps[hc]?hc:''}
 }
-function extractStyle(c){return{t:JSON.parse(JSON.stringify(c.t)),logo:{src:c.logo.src,size:c.logo.size,pad:c.logo.pad,pos:c.logo.pos,x:c.logo.x,y:c.logo.y,useXY:c.logo.useXY,op:c.logo.op},g:JSON.parse(JSON.stringify(c.g)),b:JSON.parse(JSON.stringify(c.b||{}))}}
+function extractStyle(c){return{t:Object.assign(JSON.parse(JSON.stringify(c.t)),trOn(c)?{f:c.tr.orig.f}:{}),logo:{src:c.logo.src,size:c.logo.size,pad:c.logo.pad,pos:c.logo.pos,x:c.logo.x,y:c.logo.y,useXY:c.logo.useXY,op:c.logo.op},g:JSON.parse(JSON.stringify(c.g)),b:JSON.parse(JSON.stringify(c.b||{}))}}
 function applyStyle(c,style){
   if(style.t)Object.assign(c.t,style.t);
   if(style.logo){const ks=['src','size','pad','pos','x','y','useXY','op'];ks.forEach(k=>{if(style.logo[k]!==undefined)c.logo[k]=style.logo[k]})}
@@ -3426,6 +3439,7 @@ async function loadArticle(it){
     if(c.hotArt&&c.hotTotal>1){const pid=c.hotArt.id;S.cards=S.cards.filter(x=>x===c||!(x.hotArt&&x.hotArt.id===pid&&x.hotSlide>0));S.idx=S.cards.indexOf(c)}
     c.hotSlide=0;c.hotTotal=1;
     {const dp=hotPickedStyle();if(dp.name)applyStyle(c,dp.style)} // 선택한 프리셋(로고 포함) 적용
+    if(trOn(c))c.t.f=c.tr.orig.f;delete c.tr;delete c.cl; // 이전 기사의 번역 제거
     c.title=art.title;c.body=art.text.slice(0,1500);resetFraming(c);c.hotArt=art;
     if(art.imgs.length){
       try{c.media=await imgToDataURL(art.imgs[0]);c.mediaType='image';c.img=null;art.bgIdx=0}
@@ -3616,7 +3630,7 @@ async function genCaption(){
   sLoad('캡션 작성 중...','');
   try{
     const guide=((document.getElementById('trPrompt')||{}).value||'').trim();
-    const lang=(document.getElementById('lang')||{}).value||'ko';
+    const lang=trOn(c)?c.cl:((document.getElementById('lang')||{}).value||'ko');
     const lm={ko:'한국어',en:'English',ja:'Japanese',zh:'Simplified Chinese',es:'Spanish',vi:'Vietnamese',id:'Indonesian',th:'Thai',fr:'French',de:'German',pt:'Brazilian Portuguese'};
     const sys='당신은 인스타그램 뉴스 계정 운영자입니다. 릴스/카드뉴스에 붙일 캡션을 씁니다. 사실은 기사 그대로, 문장은 쉽고 짧게.'+(guide?'\n사용자 지침(최우선): '+guide:'');
     const txt=`카드 제목: ${c.title}
@@ -3637,10 +3651,11 @@ ${a.text.slice(0,1800)}
 /* ===== ⚡ 핫뉴스 자동 N개 생성 =====
    랭킹 수집 → 주제 선별 → 기사별 카드(프리셋 스타일 적용, 대표 사진, 후킹 제목·기승전결 요약) → 메모장(.txt) =====*/
 const todayStr=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
-const hotMemoName=()=>`본문메모_${todayStr()}.txt`;
+const hotMemoName=()=>`본문메모_${todayStr()}${trSfx()}.txt`;
 const stripBrace=s=>String(s||'').replace(/[{}]/g,'');
 // 카드 이동 시 그 카드에 연결된 기사(사진·캡션 패널)와 제목 후보로 왼쪽 패널 동기화
 function syncHotCard(){
+  trBox();
   const mb=document.getElementById('hotMemoBtn');if(mb)mb.style.display=S.cards.some(c=>c&&c.hotArt)?'':'none';
   if(S.mode!=='hot')return;
   const c=cur();if(!c||!c.hotArt)return;
@@ -3657,7 +3672,7 @@ function buildHotMemo(){
   const cards=S.cards.filter(c=>c&&c.hotArt&&!c.hotSlide);if(!cards.length)return '';
   const line='═'.repeat(44),thin='─'.repeat(44);
   const cc=hotCC();
-  let out=`📰 핫뉴스 카드 본문 메모 — ${todayStr()} (${cards.length}개 · ${cc.name} 뉴스)\n카드 순서대로 주제별로 나눠 정리했습니다. [본문 참고용]을 인스타 본문/캡션에 활용하세요.${S.hotCountry!=='kr'?'\n외국어로 만든 카드는 각 항목의 [한국어로 보면]에 무슨 내용인지 한국어로 적었습니다.':''}\n${line}\n\n`;
+  let out=`📰 핫뉴스 카드 본문 메모 — ${todayStr()} (${cards.length}개 · ${cc.name} 뉴스)\n카드 순서대로 주제별로 나눠 정리했습니다. [본문 참고용]을 인스타 본문/캡션에 활용하세요.${trView()!=='orig'?'\n번역 언어: '+TR_LANG[trView()].ko:''}${(trView()==='orig'?S.hotCountry!=='kr':trView()!=='ko')?'\n외국어로 만든 카드는 각 항목의 [한국어로 보면]에 무슨 내용인지 한국어로 적었습니다.':''}\n${line}\n\n`;
   cards.forEach((c,i)=>{
     const a=c.hotArt;
     const cands=((a.parsed&&a.parsed.candidates)||[]).slice().sort((x,y)=>(y.score||0)-(x.score||0));
@@ -3666,10 +3681,12 @@ function buildHotMemo(){
     if(cands.length)out+=`• 제목 후보:\n`+cands.map((x,j)=>`   ${j+1}) ${stripBrace(x.title)}${x.score?' ('+x.score+'/10)':''}`).join('\n')+'\n';
     const grp=S.cards.filter(x=>x.hotArt&&x.hotArt.id===a.id&&x.hotSlide>0).sort((x,y)=>x.hotSlide-y.hotSlide);
     if(grp.length)out+=`\n[카드 구성 — ${grp.length+1}장]\n   1장: 제목 카드 (${stripBrace(c.title)})\n`+grp.map(x=>`   ${x.hotSlide+1}장: 기사 사진 ${x.hotSlide+1}`).join('\n')+'\n';
-    const ko=a.parsed&&a.parsed.ko;
+    const T=trOn(c)?c.tr[c.cl]:null;
+    const ko=T?(c.cl==='ko'?null:trKo(c)):(a.parsed&&a.parsed.ko);
     if(ko&&(ko.title||ko.summary))out+=`\n[한국어로 보면]\n제목: ${stripBrace(ko.title||'-')}\n내용: ${(ko.summary||'-').trim()}${ko.hashtags_ko?'\n해시태그 뜻: '+ko.hashtags_ko:''}\n`;
     out+=`\n[본문 참고용]\n${(c.body||'-').trim()}\n`;
-    if(a.hashtags&&a.hashtags.length)out+=`\n[해시태그]\n${a.hashtags.join(' ')}\n`;
+    const tags=(T&&T.hashtags&&T.hashtags.length)?T.hashtags:a.hashtags;
+    if(tags&&tags.length)out+=`\n[해시태그]\n${tags.join(' ')}\n`;
     if(a.caption)out+=`\n[인스타 캡션]\n${a.caption.trim()}\n`;
     if(a.shop&&a.shop.length)out+=`\n[🛍 쇼핑 아이템 · 링크트리]\n`+shopLinesOf(a.shop,'   ')+'\n';
     out+=`\n${line}\n\n`;
@@ -3681,6 +3698,132 @@ function downloadHotMemo(){
   const b=new Blob(['\ufeff'+memo],{type:'text/plain;charset=utf-8'});const u=URL.createObjectURL(b);dL(u,hotMemoName());setTimeout(()=>URL.revokeObjectURL(u),3000);toast('본문 메모장 저장: '+hotMemoName());
 }
 
+
+/* ===== 🌐 핫뉴스 번역 =====
+   카드마다 c.tr={orig:{title,body,f}, ja:{title,body,f,hashtags,src}, ...}, c.cl=지금 보이는 언어('orig' 또는 코드).
+   원본은 지우지 않고, 언어를 바꿀 때 직접 고친 글·글꼴도 언어별로 보관한다. src=번역 당시 원본(원본이 바뀌면 다시 번역 대상) =====*/
+const TR_LANG={
+  ko:{label:'🇰🇷 한국어',ko:'한국어',en:'Korean',len:'15~25 characters'},
+  en:{label:'🇺🇸 English',ko:'영어',en:'English',len:'6-10 words'},
+  ja:{label:'🇯🇵 日本語',ko:'일본어',en:'Japanese',len:'15~28 characters'},
+  zh:{label:'🇨🇳 简体中文',ko:'중국어',en:'Simplified Chinese',len:'12~22 characters'},
+  es:{label:'🇪🇸 Español',ko:'스페인어',en:'Spanish',len:'6-11 words'},
+  vi:{label:'🇻🇳 Tiếng Việt',ko:'베트남어',en:'Vietnamese',len:'7-13 words'},
+  id:{label:'🇮🇩 Indonesia',ko:'인도네시아어',en:'Indonesian',len:'6-10 words'},
+  th:{label:'🇹🇭 ไทย',ko:'태국어',en:'Thai',len:'under 45 characters'},
+  fr:{label:'🇫🇷 Français',ko:'프랑스어',en:'French',len:'6-11 words'},
+  de:{label:'🇩🇪 Deutsch',ko:'독일어',en:'German',len:'5-9 words'},
+  pt:{label:'🇧🇷 Português',ko:'포르투갈어',en:'Brazilian Portuguese',len:'6-11 words'}
+};
+const trOn=c=>!!(c&&c.cl&&c.cl!=='orig'&&c.tr&&c.tr.orig&&c.tr[c.cl]);
+const trCards=()=>S.cards.filter(c=>c&&(stripBrace(c.title).trim()||(c.body||'').trim())); // 사진만 있는 장은 제외
+function trView(){if(S.mode!=='hot')return 'orig';const c=S.cards.find(trOn);return c?c.cl:'orig'}
+const trSfx=()=>{const v=trView();return v==='orig'?'':'_'+v};
+const trOrig=c=>trOn(c)?c.tr.orig:{title:c.title,body:c.body,f:(c.t&&c.t.f)||'Pretendard'};
+const trSrc=o=>(o.title||'')+'\n\n'+(o.body||'');
+// 원본이 어느 언어인지: 한글·가나 글자 수로 판단
+function trLangOf(o){const t=trSrc(o);const n=re=>(t.match(re)||[]).length;const ko=n(/[가-힣]/g),ja=n(/[ぁ-んァ-ヶ]/g);return ko>ja?'ko':ja?'ja':'en'}
+const trNeeds=(c,l)=>{const o=trOrig(c);if(trLangOf(o)===l)return false;const t=c.tr&&c.tr[l];return !t||t.src!==trSrc(o)};
+// 그 언어 글자가 없는 글꼴이면 어울리는 글꼴로
+function trFont(f,l){
+  f=f||'Pretendard';const KR=/^(Pretendard|Yeogi_Jalnan|Noto Sans KR|Black Han Sans|Do Hyeon|Gowun Dodum|Nanum Myeongjo)$/;
+  const fit={ko:KR,ja:/^(Noto Sans JP|M PLUS Rounded 1c)$/,zh:/^(Noto Sans SC|ZCOOL KuaiLe)$/,vi:/^Be Vietnam Pro$/,th:/^(Sarabun|Prompt|Kanit)$/}[l]||/^(Pretendard|Inter|Montserrat|Bebas Neue|Anton|Oswald|Playfair Display)$/;
+  return fit.test(f)?f:({ja:'Noto Sans JP',zh:'Noto Sans SC',vi:'Be Vietnam Pro',th:'Kanit'}[l]||'Pretendard');
+}
+// 지금 보이는 글을 해당 언어 칸에 보관 (되돌리기와 섞이지 않게 항상 새 객체로)
+function trKeep(c){const l=trOn(c)?c.cl:'orig';c.tr=Object.assign({},c.tr,{[l]:Object.assign({},(c.tr||{})[l],{title:c.title,body:c.body,f:c.t.f})});c.cl=l}
+function trShow(l,quiet){
+  trCards().forEach(c=>{
+    trKeep(c);const k=c.tr[l]?l:'orig';const v=c.tr[k];
+    c.title=v.title;c.body=v.body;c.t=Object.assign({},c.t,{f:v.f});c.cl=k;
+  });
+  if(quiet)return;
+  render();rEd();autoSave();
+}
+// 메모장의 [한국어로 보면]
+function trKo(c){const o=c.tr.orig;if(trLangOf(o)==='ko')return {title:o.title,summary:o.body};if(c.tr.ko)return {title:c.tr.ko.title,summary:c.tr.ko.body};return c.hotArt&&c.hotArt.parsed&&c.hotArt.parsed.ko}
+function trBox(){
+  const $=id=>document.getElementById(id);const box=$('hotTrBox');if(!box)return;
+  const has=S.cards.some(c=>c&&c.hotArt);box.style.display=has?'':'none';if(!has)return;
+  const cs=trCards(),view=trView(),srcL=cs.length?trLangOf(trOrig(cs[0])):'ko',sel=$('hotTrLang');
+  if(!sel.dataset.init){sel.dataset.init='1';sel.value=localStorage.getItem('hot_tr_lang')||'';if(!sel.value||sel.value===srcL)sel.value=srcL==='ko'?'en':'ko'}
+  $('hotTrBtn').textContent=`🌐 ${cs.length}개 번역`;
+  const langs=Object.keys(TR_LANG).filter(l=>cs.some(c=>c.tr&&c.tr[l]));
+  const vw=$('hotTrView');vw.style.display=langs.length?'':'none';vw.innerHTML='';
+  if(langs.length)['orig',...langs].forEach(l=>{
+    const b=document.createElement('button');b.textContent=l==='orig'?`원본 (${TR_LANG[srcL].ko})`:TR_LANG[l].label;b.classList.toggle('on',view===l);
+    b.onclick=()=>{if(trView()===l)return;saveSnap();trShow(l);toast(l==='orig'?'원본을 보여줍니다':TR_LANG[l].ko+' 번역본을 보여줍니다')};vw.appendChild(b);
+  });
+  const info=$('hotTrInfo');info.style.display=view==='orig'?'none':'';
+  if(view!=='orig'){
+    const miss=cs.filter(c=>!trOn(c)&&trLangOf(trOrig(c))!==view).length,old=cs.filter(c=>trOn(c)&&trNeeds(c,view)).length;
+    info.textContent=(miss||old?`⚠️ ${miss?`아직 번역 안 된 카드 ${miss}개`:''}${miss&&old?' · ':''}${old?`번역 뒤 원본이 바뀐 카드 ${old}개`:''} → "번역"을 누르면 그 카드만 번역합니다\n\n`:'')
+      +cs.map((c,i)=>`${i+1}. ${stripBrace(c.title).replace(/\n/g,' ')}${trOn(c)?`\n    ↳ ${stripBrace(c.tr.orig.title).replace(/\n/g,' ')}`:''}`).join('\n');
+  }
+  $('hotTrDl').textContent=`⬇ ${view==='orig'?'원본':TR_LANG[view].ko+' 번역본'} 다운로드 (${S.hotFmt==='reels'?'영상':'이미지'}+메모장)`;
+}
+async function trOne(c,l){
+  const o=trOrig(c),a=c.hotArt||{},L=TR_LANG[l],from=TR_LANG[trLangOf(o)].en;
+  const guide=((document.getElementById('trPrompt')||{}).value||'').trim();const tags=(a.hashtags||[]).join(' ');
+  const sys=`You are a native ${L.en} social news editor. You turn ${from} Instagram news cards into ${L.en} cards that read as if a ${L.en} journalist wrote them.
+- Carry over meaning and tone, not word order. No translationese.
+- This is news: keep every name, number, date, quote and claim accurate. Add nothing, drop no key fact, exaggerate nothing.
+- Use the established ${L.en} spelling of people, companies and places.${guide?`\n\nThe account owner's instructions come first when they conflict with the rules above:\n${guide}`:''}`;
+  const txt=`Translate this card into ${L.en}.
+
+<title>${o.title||''}</title>
+<body>${o.body||''}</body>
+<hashtags>${tags}</hashtags>
+
+Title: a short, punchy headline (${L.len}). Wrap the one key phrase in ASCII braces, like {this}, if the original title has braces. No emoji and no 「」 or 『』 in the title.
+Body: translate all of it and keep the paragraph breaks.
+Hashtags: ${tags?`the tags ${L.en}-speaking users would actually search for, about 10, each starting with #, separated by spaces.`:'leave empty.'}
+
+Reply with only these three tags, filled in with ${L.en} text:
+<title>...</title>
+<body>...</body>
+<hashtags>...</hashtags>`;
+  const r=await api({sys,content:[{type:'text',text:txt}],max:3500,effort:'low'});
+  const g=k=>{const m=r.match(new RegExp('<'+k+'>([\\s\\S]*?)</'+k+'>'));return m?m[1].trim():null};
+  const title=g('title'),body=g('body');
+  if((o.title||'').trim()&&!title||body===null)throw Error('번역 응답이 중간에 끊겼습니다');
+  return {title:normBraces(title||''),body,f:trFont(o.f,l),hashtags:(g('hashtags')||'').split(/\s+/).filter(x=>/^#./.test(x)),src:trSrc(o)};
+}
+async function hotTranslate(l){
+  const L=TR_LANG[l];if(!L)return;
+  const cs=trCards();if(!cs.length){toast('번역할 카드가 없습니다');return}
+  if(cs.every(c=>trLangOf(trOrig(c))===l)){
+    if(trView()!=='orig'){saveSnap();trShow('orig');toast(`원본이 ${L.ko}입니다 → 원본을 보여줍니다`)}else toast(`이미 ${L.ko} 카드입니다 — 다른 언어를 고르세요`);
+    return;
+  }
+  let todo=cs.filter(c=>trNeeds(c,l));
+  if(!todo.length){
+    if(trView()!==l){saveSnap();trShow(l);toast(`번역해 둔 ${L.ko} 카드를 보여줍니다`);return}
+    if(!await uiConfirm(`이미 ${L.ko}로 번역되어 있습니다. 처음부터 다시 번역할까요?\n(번역본에서 직접 고친 내용은 새 번역으로 바뀝니다)`,'다시 번역'))return;
+    todo=cs.filter(c=>trLangOf(trOrig(c))!==l);
+  }
+  if(!$k.value.trim()){toast('Claude Key를 입력하세요 (좌측 API 섹션) — 번역에 Claude를 씁니다');return}
+  sLoad(`${L.ko} 번역 중...`,`0/${todo.length}`);
+  const done=new Map(),errs=[];let next=0,fatal=null;
+  const work=async()=>{while(next<todo.length&&!fatal){
+    const c=todo[next++];
+    try{done.set(c,await trOne(c,l))}
+    catch(e){console.warn('번역 실패',c.title,e);errs.push(e.message);if(isFatalApiError(e.message))fatal=e.message}
+    document.getElementById('lsu').textContent=`${done.size}/${todo.length} 완료`;
+  }};
+  await Promise.all([work(),work(),work()]); // 3개씩 동시에
+  hLoad();
+  if(!done.size){toast('번역 실패: '+(fatal||errs[0]||'잠시 후 다시 시도하세요'));return}
+  saveSnap();
+  trCards().forEach(trKeep);
+  done.forEach((v,c)=>{
+    c.tr=Object.assign({},c.tr,{[l]:v});
+    if(c.cl===l){c.title=v.title;c.body=v.body;c.t=Object.assign({},c.t,{f:v.f})} // 이미 그 언어를 보던 카드는 새 번역으로
+  });
+  trShow(l);
+  const fail=todo.length-done.size;
+  toast(fail?`${done.size}개 번역 완료 · ${fail}개 실패 (${fatal||errs[0]}) → 번역을 다시 누르면 실패한 카드만 번역합니다`:`${L.ko} 번역 완료! 아래 "다운로드"를 누르면 번역본으로 저장됩니다`);
+}
 
 /* 카드뉴스 여러 장: 기사 안에 사진이 2장 이상일 때만 (게시물 형식). 1장 = 제목 카드, 나머지 = 사진만 */
 const hotMultiOK=()=>S.hotFmt==='post';
@@ -3833,7 +3976,7 @@ async function showReplaceOptions(idx){
 // N번 카드를 선택한 뉴스로 교체 (제목 스타일·로고는 그 카드 것 유지)
 async function replaceHotCard(idx,it){
   const old=S.cards[idx];if(!old){toast('카드 없음');return}
-  const style=extractStyle(old);
+  const style=extractStyle(old);const viewL=trView();
   const wantFill=aiFillOn();
   const note=(document.getElementById('hkNote').value||'').trim();
   sLoad(`${idx+1}번 카드 교체 중...`,it.title,['기사 본문·사진 수집','후킹 제목·요약 생성','카드 교체']);sStep(0);
@@ -3850,6 +3993,7 @@ async function replaceHotCard(idx,it){
     render();syncHotCard();renderAutoList();
     hLoad();autoSave();
     toast(`카드 교체 완료: ${stripBrace(c.title)}${extra.length?` (사진 ${extra.length+1}장)`:''}`);
+    if(viewL!=='orig')await hotTranslate(viewL); // 번역본을 보던 중이면 새 카드만 이어서 번역
     fillHintFor(c).then(need=>{if(need)toast('📐 새 사진이 가로로 넓어 여백이 생깁니다 → 배경 사진 선택에서 직접 첨부 또는 AI 채우기')});
   }catch(e){hLoad();toast('교체 실패: '+e.message+' — 다른 뉴스를 고르세요');console.warn(e)}
 }
@@ -3920,6 +4064,7 @@ async function autoHot(){
     const noPic=cards.filter(c=>!c.media).length;
     log(`🎉 완료: 뉴스 ${made.length}개 · 카드 ${cards.length}장${cards.length>made.length?` (사진 여러 장 기사 ${cards.filter(c=>c.hotTotal>1&&!c.hotSlide).length}개 포함)`:''}${fails?` · 건너뜀 ${fails}`:''}${noPic?` · 사진 없는 카드 ${noPic}장은 배경을 직접 고르세요`:''}`);
     log(`⬇ 상단 "다운로드"를 누르면 ${S.hotFmt==='reels'?'릴스 MP4':'게시물 PNG'} ${cards.length}개 + ${hotMemoName()} 가 ZIP으로 저장됩니다`);
+    log('🌐 다른 언어로도 받으려면 바로 아래 "번역해서 다운로드"에서 언어를 고르고 번역을 누르세요');
     log('🔢 이번 실행 '+tokDiff(tok0));
     localStorage.setItem('hot_auto_last',JSON.stringify({at:Date.now(),n:cards.length}));
     hLoad();autoSave();
@@ -4367,6 +4512,11 @@ function hotInit(){
   };
   $('hotAutoBtn').onclick=autoHot;
   $('hotMemoBtn').onclick=downloadHotMemo;
+  // 🌐 번역
+  $('hotTrLang').innerHTML=Object.keys(TR_LANG).map(k=>`<option value="${k}">${TR_LANG[k].label}</option>`).join('');
+  $('hotTrLang').onchange=()=>{localStorage.setItem('hot_tr_lang',$('hotTrLang').value);trBox()};
+  $('hotTrBtn').onclick=()=>hotTranslate($('hotTrLang').value);
+  $('hotTrDl').onclick=()=>document.getElementById('dlBtn').click();
   const last=(()=>{try{return JSON.parse(localStorage.getItem('hot_auto_last')||'null')}catch{return null}})();
   if(last&&last.at){const st=$('hotAutoStatus');st.style.display='block';st.textContent=`마지막 자동 생성: ${new Date(last.at).toLocaleString('ko-KR')} · ${last.n}장`}
   const doSearch=async()=>{
